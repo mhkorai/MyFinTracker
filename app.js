@@ -787,11 +787,21 @@ function openTx(init = {}, mode = 'tx') {
       return fmtB(parts.reduce((s, p) => s + toBase(p.sum || 0, resolveAcc(p.accountId)?.currencyId), 0));
     };
     const splitHtml = () => `<div class="f"><span class="mut" style="font-size:.78em;font-weight:600">Paid from (split across accounts)</span>
-      ${(t.parts || []).map((p, i) => `<div class="splitrow"><select data-pf="acc">${accountChoices({ type: 'expense', accountId: p.accountId, _ex: exSet }).map(([v, l]) => `<option value="${v}" ${v === p.accountId ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+      ${(t.parts || []).map((p, i) => `<div class="splitrow"><select data-pf="acc">${accountChoices({ type: t.type, accountId: p.accountId, _ex: exSet }).map(([v, l]) => `<option value="${v}" ${v === p.accountId ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
         <input data-pf="sum" type="text" inputmode="decimal" placeholder="0" value="${p.sum ?? ''}"><button type="button" class="icon-btn" data-delpart="${i}" aria-label="Remove">✕</button></div>`).join('')}
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px"><button type="button" class="btn sm sec" data-addpart>＋ Add account</button><span>Total <b id="splitTotal">${splitTotal()}</b></span></div>
       <button type="button" class="linkbtn" data-split style="margin-top:8px">Use a single account</button></div>`;
     const saveSplit = () => {
+      if (t.type === 'prepayment') {
+        const ps = (t.parts || []).filter(x => x.accountId);
+        if (!t.name) return toast('Enter what the prepayment is for');
+        if (ps.length < 2) return toast('Add at least two accounts');
+        if (ps.some(x => !(x.sum > 0))) return toast('Enter an amount for every account');
+        if (new Set(ps.map(x => acc(x.accountId)?.currencyId)).size > 1) return toast('All accounts of one prepayment must be in the same currency');
+        const mainId = uid();
+        const recs = ps.map((x, i) => i === 0 ? { id: mainId, type: 'prepayment', accountId: x.accountId, categoryId: '', sum: x.sum, name: t.name, desc: t.desc, date: t.date } : { id: uid(), type: 'prepayment', topupOf: mainId, accountId: x.accountId, categoryId: '', sum: x.sum, name: t.name + ' (top-up)', desc: t.desc || '', date: t.date });
+        S.tx.push(...recs); save(); closeSheet(); render(); return;
+      }
       if (!t.categoryId) return toast('Choose a category');
       const parts = (t.parts || []).filter(x => x.accountId);
       if (parts.length < 2) return toast('Add at least two accounts');
@@ -808,7 +818,7 @@ function openTx(init = {}, mode = 'tx') {
       save(); closeSheet(); render();
     };
     const draw = () => {
-      if (t.type !== 'expense' && t.split) { const p0 = (t.parts || [])[0]; if (p0) { t.accountId = p0.accountId; t.sum = p0.sum; } t.split = false; t.parts = null; }
+      if (t.type !== 'expense' && !(t.type === 'prepayment' && !isEdit) && t.split) { const p0 = (t.parts || [])[0]; if (p0) { t.accountId = p0.accountId; t.sum = p0.sum; } t.split = false; t.parts = null; }
       const isTr = t.type === 'transfer';
       const showMore = moreOpen || t.type === 'prepayment';
       if (t.type !== 'expense' && String(t.accountId).startsWith('pp:')) t.accountId = resolveAcc(t.accountId)?.id || S.accounts[0]?.id;
@@ -824,7 +834,7 @@ function openTx(init = {}, mode = 'tx') {
       <label class="f" style="margin-bottom:6px"><span>${t.type === 'prepayment' ? 'Prepayment for (e.g. Annual rent)' : 'Name'}</span><input id="t_name" type="text" value="${esc(t.name)}" autocapitalize="sentences" autocomplete="off"></label><div id="namesug" class="namesug" hidden></div><div style="height:12px"></div>
       ${t.split ? splitHtml() : `<label class="f"><span>Amount ${a ? '(' + esc(cur(a.currencyId)?.short) + ')' : ''}</span><input class="amtin" id="t_sum" type="text" inputmode="decimal" placeholder="0" value="${t.sum ?? ''}"></label>
       <label class="f"><span>${isTr ? 'From account' : t.type === 'expense' ? 'Paid from' : t.type === 'prepayment' ? 'Paid from account' : 'Account'}</span><select id="t_acc">${accountChoices(t).map(([v, l]) => `<option value="${v}" ${v === t.accountId ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
-      ${t.type === 'expense' && mode === 'tx' ? '<button type="button" class="linkbtn" data-split>＋ Split across several accounts</button>' : ''}`}
+      ${(t.type === 'expense' || (t.type === 'prepayment' && !isEdit)) && mode === 'tx' ? '<button type="button" class="linkbtn" data-split>＋ Split across several accounts</button>' : ''}`}
       ${isTr ? `<label class="f"><span>To account</span><select id="t_to">${accOptions(t.toAccountId).filter(([v]) => v !== t.accountId).map(([v, l]) => `<option value="${v}" ${v === t.toAccountId ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
         ${cross ? `<label class="f"><span>Amount received (${esc(cur(b.currencyId)?.short)})</span><input id="t_tosum" type="text" inputmode="decimal" value="${t.toSum ?? ''}" placeholder="auto"></label>` : ''}`
           : t.type === 'prepayment' ? '' : `<label class="f"><span>Category</span><select id="t_cat">${catOptions(t.type).map(([v, l]) => `<option value="${v}" ${v === t.categoryId ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`}
@@ -852,7 +862,7 @@ function openTx(init = {}, mode = 'tx') {
       if ($('#t_del')) $('#t_del').onclick = () => (mode === 'tx' && init.type === 'prepayment' && !init.topupOf && (prepayUsed(init.id) > 0 || prepayTops(init.id).length)) ? toast('Delete the expenses and top-ups of this prepayment first') : (mode === 'planned' ? confirmBox('Delete this planned operation?', () => { S.planned = S.planned.filter(x => x.id !== init.id); save(); render(); }) : impactBox('Delete this transaction?', () => { S.tx = S.tx.filter(x => !exSet.has(x.id)); }, { hint: 'Deleting it normally puts the amount back into the account (and removes it from income/expense totals of the account). Keep the balance as it is?', yes: 'Delete and update account balance', no: 'Delete only – leave balances unchanged' }));
       $('#txf').onsubmit = e => {
         e.preventDefault(); sync();
-        if (t.split && t.type === 'expense') return saveSplit();
+        if (t.split && (t.type === 'expense' || t.type === 'prepayment')) return saveSplit();
         if (!(t.sum > 0)) return toast('Enter a number greater than zero');
         if (!t.accountId) return toast('Choose an account');
         if (t.type === 'transfer') {
