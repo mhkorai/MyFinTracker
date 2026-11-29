@@ -116,10 +116,12 @@ function balances() {
   });
   return m;
 }
-const prepayList = () => S.tx.filter(t => t.type === 'prepayment');
-const prepay = id => S.tx.find(t => t.id === id && t.type === 'prepayment');
+const prepayList = () => S.tx.filter(t => t.type === 'prepayment' && !t.topupOf);
+const prepay = id => S.tx.find(t => t.id === id && t.type === 'prepayment' && !t.topupOf);
+const prepayTops = id => S.tx.filter(t => t.type === 'prepayment' && t.topupOf === id);
+const prepayTotal = p => p.sum + prepayTops(p.id).reduce((q, t) => q + t.sum, 0);
 const prepayUsed = (id, ex) => { const e = ex instanceof Set ? ex : new Set([ex]); return S.tx.filter(t => t.prepayId === id && !e.has(t.id)).reduce((s, t) => s + t.sum, 0); };
-const prepayLeft = (p, exceptTx) => p.sum - prepayUsed(p.id, exceptTx);
+const prepayLeft = (p, exceptTx) => prepayTotal(p) - prepayUsed(p.id, exceptTx);
 const resolveAcc = v => String(v || '').startsWith('pp:') ? acc(prepay(v.slice(3))?.accountId) : acc(v);
 const pad2 = n => String(n).padStart(2, '0');
 const ymd = d => { d = new Date(d); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); };
@@ -305,7 +307,7 @@ function txRowHtml(t, opts = {}) {
     if (b && b.currencyId !== a?.currencyId) amt += ` → ${fmt(t.toSum, b.currencyId)}`;
     if (opts.hist) return `<div class="row tap hrow" data-a="edittx" data-v="${t.id}">${hico(a)}<span class="harr">›</span>${hico(b)}<div class="grow"><div class="t">${esc(title)}</div></div><div class="amt hamt"><span class="exp">${fmt(t.sum, a?.currencyId)}</span><span class="inc">${fmt(t.toSum ?? t.sum, (b || a)?.currencyId)}</span></div></div>`;
   } else if (t.type === 'prepayment') {
-    title = t.name || 'Prepayment'; sub = `Prepayment · ${esc(a?.name)} · ${fmt(prepayLeft(t), a?.currencyId)} left`; cls = 'pp'; amt = fmt(-t.sum, a?.currencyId); ic = '🅿'; dot = '#9333ea';
+    title = t.name || 'Prepayment'; sub = t.topupOf ? `Top-up · ${esc(a?.name)}${t.desc ? ' · ' + esc(t.desc) : ''}` : `Prepayment · ${esc(a?.name)} · ${fmt(prepayLeft(t), a?.currencyId)} left`; cls = 'pp'; amt = fmt(-t.sum, a?.currencyId); ic = '🅿'; dot = '#9333ea';
   } else if (t.debtId && !t.noBal) {
     const d = S.debts.find(x => x.id === t.debtId);
     const adj = t.debtId === 'adjust';
@@ -396,6 +398,7 @@ function filteredTx(p, f) {
   return S.tx.filter(t => {
     if (t.date < a || t.date >= b) return false;
     if (f.type !== 'all' && t.type !== f.type) return false;
+    if ((f.type === 'expense' || f.type === 'income') && t.debtId && !t.noBal) return false;
     if (f.acc && (t.noBal || (t.accountId !== f.acc && t.toAccountId !== f.acc))) return false;
     if (cats && !cats.has(t.categoryId)) return false;
     if (q && !((t.name || '') + ' ' + (t.desc || '') + ' ' + (t.categoryId ? catPath(t.categoryId) : '')).toLowerCase().includes(q)) return false;
@@ -648,14 +651,25 @@ function pgDebt(id) {
   <div class="mut" style="font-size:.85em">Started: ${lend ? 'you lent' : 'you borrowed'} ${fmt(d.amount, a?.currencyId)} · ${ymd(d.date)}${d.desc ? ' · ' + esc(d.desc) : ''}</div>${d.dueAt ? `<div style="margin-top:6px;font-size:.9em;font-weight:600;color:${d.dueAt <= Date.now() && debtOpen(d) ? 'var(--exp)' : 'var(--text)'}">⏰ Expected repayment: ${ymd(d.dueAt)} ${hm(d.dueAt)}${d.dueAt <= Date.now() && debtOpen(d) ? ' · overdue' : ''}</div><div class="btns"><button class="btn sec" data-a="debtcal" data-v="${d.id}">📅 Add reminder to iPhone Calendar</button></div>${typeof Notification !== 'undefined' && Notification.permission !== 'granted' ? `<div class="btns"><button class="btn sec" data-a="debtnotif">🔔 Allow phone notifications</button></div>` : ''}` : ''}<div class="btns"><button class="btn" data-a="addrepay" data-v="${d.id}">${lend ? 'They paid me back' : 'I paid back'}</button><button class="btn sec" data-a="incdebt" data-v="${d.id}">${lend ? 'I lent more' : 'I borrowed more'}</button></div><div class="btns"><button class="btn sec" data-a="debtexp" data-v="${d.id}">🧾 Expense</button><button class="btn sec" data-a="writeoff" data-v="${d.id}">✂ Write off</button></div>${woSum(d) ? `<div class="mut" style="font-size:.85em;margin-top:8px">Total written off: <b>${fmt(woSum(d), a?.currencyId)}</b></div>` : ''}</div>
   <div class="card"><h3>History</h3>${(d.repayments || []).length ? [...d.repayments].sort((x, y) => y.date - x.date).map(r => `<div class="row tap" data-a="editrepay" data-v="${d.id}" data-arg="${r.id}"><div class="grow"><div class="t">${r.writeoff ? '✂ Written off' : r.direct ? '🧾 Expense' : r.sum < 0 ? 'Increase' : 'Repayment'}</div><div class="s">${ymd(r.date)} · ${r.writeoff ? (r.note ? esc(r.note) : 'No account affected') : r.direct ? (r.note ? esc(r.note) + ' · ' : '') + '🧾 Expense, no account' + (r.categoryId && cat(r.categoryId) ? ' · ' + esc(cat(r.categoryId).name) : '') : esc(acc(r.accountId)?.name)}</div></div><div class="amt">${fmt(Math.abs(r.sum), acc(r.accountId)?.currencyId)}</div></div>`).join('') : emptyMsg('No repayments yet')}</div></div>`;
 }
+function editTopup(id) {
+  const p = prepay(id); if (!p) return; const a = acc(p.accountId);
+  form('Top up – ' + p.name, [
+    { k: 'sum', label: 'Top-up amount (' + (cur(a?.currencyId)?.short || '') + ')', type: 'number', value: '' },
+    { k: 'acc', label: 'Paid from account', type: 'select', value: p.accountId, options: S.accounts.filter(x => x.currencyId === a?.currencyId && (x.active !== false || x.id === p.accountId)).map(x => [x.id, `${iconText(x.icon)} ${x.name}`]) },
+    { k: 'date', label: 'Date', type: 'date', value: ymd(Date.now()) },
+    { k: 'desc', label: 'Note (optional)', value: '' }], v => {
+      if (!(v.sum > 0)) return 'Enter a number greater than zero';
+      S.tx.push({ id: uid(), type: 'prepayment', topupOf: p.id, accountId: v.acc, categoryId: '', sum: v.sum, name: p.name + ' (top-up)', desc: v.desc || '', date: v.date });
+    }, { ok: 'Top up' });
+}
 function pgPrepayments() {
   const list = prepayList().sort((a, b) => b.date - a.date);
   return header('Prepayments', { back: 1, right: `<button class="icon-btn" data-a="addprepay">+</button>` }) + `<div class="wrap">${list.length ? list.map(p => {
-    const a = acc(p.accountId), used = prepayUsed(p.id), left = p.sum - used, pct = p.sum ? Math.min(100, used / p.sum * 100) : 0;
-    const uses = S.tx.filter(t => t.prepayId === p.id).sort((x, y) => y.date - x.date);
-    return `<div class="card"><div class="row tap" data-a="edittx" data-v="${p.id}" style="padding-top:0"><div class="dot" style="background:#9333ea">🅿</div><div class="grow"><div class="t">${esc(p.name)}</div><div class="s">${ymd(p.date)} · paid from ${esc(a?.name)}</div></div><div class="amt">${fmt(p.sum, a?.currencyId)}</div></div>
+    const a = acc(p.accountId), used = prepayUsed(p.id), tot = prepayTotal(p), left = tot - used, pct = tot ? Math.min(100, used / tot * 100) : 0;
+    const uses = S.tx.filter(t => t.prepayId === p.id || t.topupOf === p.id).sort((x, y) => y.date - x.date);
+    return `<div class="card"><div class="row tap" data-a="edittx" data-v="${p.id}" style="padding-top:0"><div class="dot" style="background:#9333ea">🅿</div><div class="grow"><div class="t">${esc(p.name)}</div><div class="s">${ymd(p.date)} · paid from ${esc(a?.name)}</div></div><div class="amt">${fmt(tot, a?.currencyId)}</div></div>
     <div class="bar"><i style="width:${pct}%"></i></div><div style="display:flex;justify-content:space-between;margin:6px 0 4px;font-size:.88em"><span>Used ${fmt(used, a?.currencyId)}</span><b class="${left > 0.0001 ? 'inc' : 'mut'}">${left > 0.0001 ? 'Left ' + fmt(left, a?.currencyId) : 'Fully used'}</b></div>
-    ${uses.map(t => txRowHtml(t)).join('')}</div>`;
+    ${uses.map(t => txRowHtml(t)).join('')}<div class="btns" style="margin-top:8px"><button class="btn sec" data-a="topup" data-v="${p.id}">＋ Top up</button></div></div>`;
   }).join('') : '<div class="card">' + emptyMsg('No prepayments yet.<br>Add one with <b>+</b> → Prepayment.') + '</div>'}</div>`;
 }
 function pgPlanned() {
@@ -835,7 +849,7 @@ function openTx(init = {}, mode = 'tx') {
       $$('[data-pf=sum]').forEach(el => el.oninput = () => { sync(); const tt = $('#splitTotal'); if (tt) tt.textContent = splitTotal(); });
       wireNameSuggest(t);
       if (!isEdit && !t.sum && !t.name) setTimeout(() => ($('#t_name') || $('#t_sum'))?.focus(), 80);
-      if ($('#t_del')) $('#t_del').onclick = () => (mode === 'tx' && init.type === 'prepayment' && prepayUsed(init.id) > 0) ? toast('Delete the expenses paid from this prepayment first') : (mode === 'planned' ? confirmBox('Delete this planned operation?', () => { S.planned = S.planned.filter(x => x.id !== init.id); save(); render(); }) : impactBox('Delete this transaction?', () => { S.tx = S.tx.filter(x => !exSet.has(x.id)); }, { hint: 'Deleting it normally puts the amount back into the account (and removes it from income/expense totals of the account). Keep the balance as it is?', yes: 'Delete and update account balance', no: 'Delete only – leave balances unchanged' }));
+      if ($('#t_del')) $('#t_del').onclick = () => (mode === 'tx' && init.type === 'prepayment' && !init.topupOf && (prepayUsed(init.id) > 0 || prepayTops(init.id).length)) ? toast('Delete the expenses and top-ups of this prepayment first') : (mode === 'planned' ? confirmBox('Delete this planned operation?', () => { S.planned = S.planned.filter(x => x.id !== init.id); save(); render(); }) : impactBox('Delete this transaction?', () => { S.tx = S.tx.filter(x => !exSet.has(x.id)); }, { hint: 'Deleting it normally puts the amount back into the account (and removes it from income/expense totals of the account). Keep the balance as it is?', yes: 'Delete and update account balance', no: 'Delete only – leave balances unchanged' }));
       $('#txf').onsubmit = e => {
         e.preventDefault(); sync();
         if (t.split && t.type === 'expense') return saveSplit();
@@ -932,7 +946,7 @@ function editAccount(id) {
       Object.assign(a, rec);
       const cb = balances()[a.id] || 0, nb = v.open ?? 0, diff = Math.round((nb - cb) * 100) / 100;
       if (diff !== 0) setTimeout(() => impactBox('Change balance of ' + a.name + ' to ' + fmt(nb, a.currencyId) + '?', () => {
-        S.tx.push({ id: uid(), type: diff > 0 ? 'income' : 'expense', accountId: a.id, categoryId: '', sum: Math.abs(diff), name: 'Balance adjustment', desc: 'Balance adjustment', date: Date.now() });
+        S.tx.push({ id: uid(), debtId: 'adjust', type: diff > 0 ? 'income' : 'expense', accountId: a.id, categoryId: '', sum: Math.abs(diff), name: 'Balance adjustment', desc: 'Balance adjustment', date: Date.now() });
       }, { alt: () => { a.opening = Math.round(((a.opening || 0) + diff) * 1e6) / 1e6; }, hint: 'Choose how to apply it.', yes: 'Record an adjustment transaction', no: 'Just set the balance (no transaction, nothing else changes)' }), 0);
     }, a ? { extraHtml: `<div class="card" style="margin:14px 0 0"><button type="button" class="acctx" data-acctx>Transactions (${accTx(a.id).length}) <span>▾</span></button><div id="acctxlist" hidden></div></div>`, after: () => { const bt = $('[data-acctx]'); if (bt) bt.onclick = () => { const l = $('#acctxlist'); if (l.hidden && !l.dataset.done) { const list = accTx(a.id); l.innerHTML = list.length ? list.map(t => txRowHtml(t, { time: true })).join('') : emptyMsg('No transactions for this account.'); l.dataset.done = 1; } l.hidden = !l.hidden; bt.querySelector('span').textContent = l.hidden ? '▾' : '▴'; }; }, onDelete: () => { const used = S.tx.some(t => t.accountId === a.id || t.toAccountId === a.id); if (used) { a.active = false; toast('Account has transactions – marked inactive'); } else S.accounts = S.accounts.filter(x => x.id !== a.id); }, delMsg: 'Delete this account? (If it has transactions it will be hidden instead.)' } : {});
 }
@@ -1139,7 +1153,7 @@ const actions = {
   cattoggle: v => { const o = U.catOpen || (U.catOpen = new Set()); o.has(v) ? o.delete(v) : o.add(v); render(); },
   editacc: v => editAccount(v), editcat: (v, el) => editCategory(v, el.dataset.t), cattype: v => { U.catType = v; render(); },
   editcur: v => editCurrency(v), editbudget: v => editBudget(v), editdebt: v => editDebt(v),
-  remgo: v => { closeSheet(); go('debt', v); }, debtcal: v => debtIcs(v), debtnotif: () => askNotif(), writeoff: v => editWriteoff(v), debtexp: v => editDebtExpense(v), addrepay: v => editRepay(v), incdebt: v => editRepay(v, null, true), editrepay: (v, el) => { const dd = S.debts.find(x => x.id === v); const rr = dd && dd.repayments.find(x => x.id === el.dataset.arg); if (rr && rr.writeoff) editWriteoff(v, rr.id); else if (rr && rr.direct) editDebtExpense(v, rr.id); else editRepay(v, el.dataset.arg); },
+  remgo: v => { closeSheet(); go('debt', v); }, debtcal: v => debtIcs(v), debtnotif: () => askNotif(), topup: v => editTopup(v), writeoff: v => editWriteoff(v), debtexp: v => editDebtExpense(v), addrepay: v => editRepay(v), incdebt: v => editRepay(v, null, true), editrepay: (v, el) => { const dd = S.debts.find(x => x.id === v); const rr = dd && dd.repayments.find(x => x.id === el.dataset.arg); if (rr && rr.writeoff) editWriteoff(v, rr.id); else if (rr && rr.direct) editDebtExpense(v, rr.id); else editRepay(v, el.dataset.arg); },
   menu: v => { U.hsearch = false; if (['income', 'expense', 'transfer'].includes(v)) { U.hf = { type: v, acc: '', cat: '', q: '', locked: true }; U.ph = { kind: 'all', ref: Date.now(), from: null, to: null, sel: 'all' }; U.tab = 'hist'; U.stack = []; render(); } else if (v === 'hist') { U.hf = { type: 'all', acc: '', cat: '', q: '' }; U.ph = { kind: 'all', ref: Date.now(), from: null, to: null, sel: 'all' }; tab('hist'); } else if (v === 'rep') tab('rep'); else go(v); },
   eye: () => { U.hide = !U.hide; render(); },
   sortacc: () => { U.sortAcc = !U.sortAcc; render(); },

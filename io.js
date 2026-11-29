@@ -46,7 +46,7 @@ function buildWorkbook() {
   const tx = [...S.tx].filter(t => !t.debtId || t.debtId === 'legacy' || t.debtId === 'adjust').sort((a, b) => a.date - b.date || (a.gi || 0) - (b.gi || 0));
   add('Transactions', [['Date', 'Time', 'Type', 'Account', 'Category', 'Amount', 'Currency', 'To account', 'To amount', 'Name', 'Note', 'ID', 'Account ID', 'To account ID', 'Category ID', 'Group ID', 'Part no.', 'Prepayment ID', 'Kind'],
   ...tx.map(t => [ymd(t.date), hm(t.date), t.type, accName(t.accountId), t.categoryId ? catPath(t.categoryId) : '', t.sum, cur(acc(t.accountId)?.currencyId)?.short || '', accName(t.toAccountId), t.type === 'transfer' ? (t.toSum ?? t.sum) : '', t.name || '', t.desc || '',
-  t.id, t.accountId, t.toAccountId || '', t.categoryId || '', t.groupId || '', t.gi ?? '', t.prepayId || '', t.debtId === 'legacy' ? 'legacy-debt' : t.debtId === 'adjust' ? 'adjustment' : ''])],
+  t.id, t.accountId, t.toAccountId || '', t.categoryId || '', t.groupId || '', t.gi ?? '', t.prepayId || t.topupOf || '', t.debtId === 'legacy' ? 'legacy-debt' : t.debtId === 'adjust' ? 'adjustment' : ''])],
     [11, 7, 11, 24, 28, 12, 9, 22, 12, 24, 28, 14, 14, 14, 14, 14, 8, 14, 12]);
   add('Debts', [['ID', 'Direction', 'Name', 'Account ID', 'Account', 'Amount', 'Date', 'Note', 'Expected repayment'], ...S.debts.map(d => [d.id, d.dir, d.name, d.accountId, accName(d.accountId), d.amount, ymd(d.date), d.desc || '', d.dueAt ? ymd(d.dueAt) + ' ' + hm(d.dueAt) : ''])], [14, 10, 26, 14, 24, 12, 11, 28, 18]);
   add('Debt payments', [['ID', 'Debt ID', 'Date', 'Amount (+ repayment / - increase)', 'Account ID', 'Account', 'Direct expense', 'Category ID', 'Write-off', 'Note'], ...S.debts.flatMap(d => (d.repayments || []).map(r => [r.id, d.id, ymd(r.date), r.sum, r.accountId, accName(r.accountId), r.direct ? 'Yes' : '', r.categoryId || '', r.writeoff ? 'Yes' : '', r.note || '']))], [14, 14, 11, 30, 14, 24, 14, 14, 10, 24]);
@@ -100,7 +100,7 @@ function restoreFromWorkbook(wb) {
       else { const cid = String(col(r, 'Category ID')); const c = N.categories.find(x => x.id === cid && x.type === type) || (col(r, 'Category') ? catByPath(col(r, 'Category'), type) : catByPath('Other', type)); rec.categoryId = c.id; }
     }
     if (col(r, 'Group ID') !== '') { rec.groupId = String(col(r, 'Group ID')); rec.gi = numOf(col(r, 'Part no.'), 0); }
-    if (col(r, 'Prepayment ID') !== '') rec.prepayId = String(col(r, 'Prepayment ID'));
+    if (col(r, 'Prepayment ID') !== '') { if (type === 'prepayment') rec.topupOf = String(col(r, 'Prepayment ID')); else rec.prepayId = String(col(r, 'Prepayment ID')); }
     N.tx.push(rec);
   });
   get('Debts').forEach(r => {
