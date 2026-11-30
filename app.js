@@ -652,15 +652,31 @@ function pgDebt(id) {
   <div class="card"><h3>History</h3>${(d.repayments || []).length ? [...d.repayments].sort((x, y) => y.date - x.date).map(r => `<div class="row tap" data-a="editrepay" data-v="${d.id}" data-arg="${r.id}"><div class="grow"><div class="t">${r.writeoff ? '✂ Written off' : r.direct ? '🧾 Expense' : r.sum < 0 ? 'Increase' : 'Repayment'}</div><div class="s">${ymd(r.date)} · ${r.writeoff ? (r.note ? esc(r.note) : 'No account affected') : r.direct ? (r.note ? esc(r.note) + ' · ' : '') + '🧾 Expense, no account' + (r.categoryId && cat(r.categoryId) ? ' · ' + esc(cat(r.categoryId).name) : '') : esc(acc(r.accountId)?.name)}</div></div><div class="amt">${fmt(Math.abs(r.sum), acc(r.accountId)?.currencyId)}</div></div>`).join('') : emptyMsg('No repayments yet')}</div></div>`;
 }
 function editTopup(id) {
-  const p = prepay(id); if (!p) return; const a = acc(p.accountId);
-  form('Top up – ' + p.name, [
-    { k: 'sum', label: 'Top-up amount (' + (cur(a?.currencyId)?.short || '') + ')', type: 'number', value: '' },
-    { k: 'acc', label: 'Paid from account', type: 'select', value: p.accountId, options: S.accounts.filter(x => x.currencyId === a?.currencyId && (x.active !== false || x.id === p.accountId)).map(x => [x.id, `${iconText(x.icon)} ${x.name}`]) },
-    { k: 'date', label: 'Date', type: 'date', value: ymd(Date.now()) },
-    { k: 'desc', label: 'Note (optional)', value: '' }], v => {
-      if (!(v.sum > 0)) return 'Enter a number greater than zero';
-      S.tx.push({ id: uid(), type: 'prepayment', topupOf: p.id, accountId: v.acc, categoryId: '', sum: v.sum, name: p.name + ' (top-up)', desc: v.desc || '', date: v.date });
-    }, { ok: 'Top up' });
+  const p = prepay(id); if (!p) return; const a = acc(p.accountId); const cc = a?.currencyId;
+  const accs = S.accounts.filter(x => x.currencyId === cc && (x.active !== false || x.id === p.accountId));
+  let rows = [{ acc: p.accountId, sum: '' }], date = ymd(Date.now()), desc = '';
+  const sync = () => { rows = $$('[data-tr]').map(r => ({ acc: r.querySelector('select').value, sum: r.querySelector('input').value })); date = $('#tu_date').value; desc = $('#tu_desc').value; };
+  const total = () => rows.reduce((q, r) => q + (parseFloat(String(r.sum).replace(/,/g, '')) || 0), 0);
+  const draw = () => {
+    sheet(`<button class="x" data-a="close">✕</button><h2>Top up – ${esc(p.name)}</h2>
+    <div class="f"><span class="mut" style="font-size:.78em;font-weight:600">Paid from ${rows.length > 1 ? '(split across accounts)' : ''} · ${esc(cur(cc)?.short || '')}</span>
+    ${rows.map((r, i) => `<div class="splitrow" data-tr><select>${accs.map(x => `<option value="${x.id}" ${x.id === r.acc ? 'selected' : ''}>${esc(iconText(x.icon))} ${esc(x.name)}</option>`).join('')}</select><input type="text" inputmode="decimal" placeholder="0" value="${esc(String(r.sum))}">${rows.length > 1 ? `<button type="button" class="icon-btn" data-trdel="${i}" aria-label="Remove">✕</button>` : ''}</div>`).join('')}
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px"><button type="button" class="btn sm sec" id="tu_add">＋ Split across several accounts</button><span>Total <b id="tu_tot">${fmt(total(), cc)}</b></span></div></div>
+    <label class="f"><span>Date</span><input id="tu_date" type="date" value="${date}"></label>
+    <label class="f"><span>Note (optional)</span><input id="tu_desc" type="text" value="${esc(desc)}"></label>
+    <div class="btns"><button class="btn" id="tu_ok">Top up</button></div>`);
+    $('#tu_add').onclick = () => { sync(); rows.push({ acc: (accs.find(x => !rows.some(r => r.acc === x.id)) || accs[0]).id, sum: '' }); draw(); };
+    $$('[data-trdel]').forEach(bt => bt.onclick = () => { sync(); rows.splice(+bt.dataset.trdel, 1); draw(); });
+    $$('[data-tr] input').forEach(el => el.oninput = () => { sync(); $('#tu_tot').textContent = fmt(total(), cc); });
+    $('#tu_ok').onclick = () => {
+      sync(); const rs = rows.map(r => ({ acc: r.acc, sum: parseFloat(String(r.sum).replace(/,/g, '')) || 0 }));
+      if (rs.some(r => !(r.sum > 0))) return toast('Enter an amount for every account');
+      const d = +startOfDay(date) || Date.now();
+      rs.forEach(r => S.tx.push({ id: uid(), type: 'prepayment', topupOf: p.id, accountId: r.acc, categoryId: '', sum: r.sum, name: p.name + ' (top-up)', desc, date: d }));
+      save(); closeSheet(); render();
+    };
+  };
+  draw();
 }
 function pgPrepayments() {
   const list = prepayList().sort((a, b) => b.date - a.date);
