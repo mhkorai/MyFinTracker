@@ -44,10 +44,13 @@ function buildWorkbook() {
   add('Groups', [['Name', 'Icon'], ...(S.groups || []).map(g => [g.name, g.icon || ''])], [28, 10]);
   add('Categories', [['ID', 'Type', 'Name', 'Parent ID', 'Order', 'Full name (info only)'], ...cats.map(c => [c.id, c.type, c.name, c.parentId || '', c.order, catPath(c.id)])], [14, 10, 28, 14, 8, 40]);
   const tx = [...S.tx].filter(t => !t.debtId || t.debtId === 'legacy' || t.debtId === 'adjust').sort((a, b) => a.date - b.date || (a.gi || 0) - (b.gi || 0));
-  add('Transactions', [['Date', 'Time', 'Type', 'Account', 'Category', 'Amount', 'Currency', 'To account', 'To amount', 'Name', 'Note', 'ID', 'Account ID', 'To account ID', 'Category ID', 'Group ID', 'Part no.', 'Prepayment ID', 'Kind'],
+  add('Transactions', [['Date', 'Time', 'Type', 'Account', 'Category', 'Amount', 'Currency', 'To account', 'To amount', 'Name', 'Note', 'ID', 'Account ID', 'To account ID', 'Category ID', 'Group ID', 'Part no.', 'Prepayment ID', 'Kind', 'Attachments'],
   ...tx.map(t => [ymd(t.date), hm(t.date), t.type, accName(t.accountId), t.categoryId ? catPath(t.categoryId) : '', t.sum, cur(acc(t.accountId)?.currencyId)?.short || '', accName(t.toAccountId), t.type === 'transfer' ? (t.toSum ?? t.sum) : '', t.name || '', t.desc || '',
-  t.id, t.accountId, t.toAccountId || '', t.categoryId || '', t.groupId || '', t.gi ?? '', t.prepayId || t.topupOf || '', t.debtId === 'legacy' ? 'legacy-debt' : t.debtId === 'adjust' ? 'adjustment' : ''])],
-    [11, 7, 11, 24, 28, 12, 9, 22, 12, 24, 28, 14, 14, 14, 14, 14, 8, 14, 12]);
+  t.id, t.accountId, t.toAccountId || '', t.categoryId || '', t.groupId || '', t.gi ?? '', t.prepayId || t.topupOf || '', t.debtId === 'legacy' ? 'legacy-debt' : t.debtId === 'adjust' ? 'adjustment' : '', (t.att || []).join(',')])],
+    [11, 7, 11, 24, 28, 12, 9, 22, 12, 24, 28, 14, 14, 14, 14, 14, 8, 14, 12, 18]);
+  { const rows = [['ID', 'Name', 'Type', 'Seq', 'Data']]; const used = new Set(); tx.forEach(t => (t.att || []).forEach(x => used.add(x)));
+    used.forEach(id => { const a = ATT.get(id); if (!a) return; for (let p = 0, n = 0; p < a.data.length; p += 30000, n++) rows.push([id, a.name, a.type, n, a.data.slice(p, p + 30000)]); });
+    if (rows.length > 1) add('Attachments', rows, [14, 24, 16, 6, 40]); }
   add('Debts', [['ID', 'Direction', 'Name', 'Account ID', 'Account', 'Amount', 'Date', 'Note', 'Expected repayment'], ...S.debts.map(d => [d.id, d.dir, d.name, d.accountId, accName(d.accountId), d.amount, ymd(d.date), d.desc || '', d.dueAt ? ymd(d.dueAt) + ' ' + hm(d.dueAt) : ''])], [14, 10, 26, 14, 24, 12, 11, 28, 18]);
   add('Debt payments', [['ID', 'Debt ID', 'Date', 'Amount (+ repayment / - increase)', 'Account ID', 'Account', 'Direct expense', 'Category ID', 'Write-off', 'Note'], ...S.debts.flatMap(d => (d.repayments || []).map(r => [r.id, d.id, ymd(r.date), r.sum, r.accountId, accName(r.accountId), r.direct ? 'Yes' : '', r.categoryId || '', r.writeoff ? 'Yes' : '', r.note || '']))], [14, 14, 11, 30, 14, 24, 14, 14, 10, 24]);
   add('Budgets', [['ID', 'Name', 'Kind', 'Targets (IDs, separated by |)', 'Amount', 'Period', 'From', 'To'], ...S.budgets.map(b => [b.id, b.name, b.kind, (b.refs || []).join('|'), b.amount, b.period, b.from ? ymd(b.from) : '', b.to ? ymd(b.to) : ''])], [14, 24, 10, 34, 12, 10, 11, 11]);
@@ -68,6 +71,7 @@ function restoreFromWorkbook(wb) {
   const col = (r, ...names) => { for (const n of names) { if (r[n] !== undefined && r[n] !== '') return r[n]; } return ''; };
   const N = { v: 1, settings: { ...S.settings, setup: true }, currencies: [], accounts: [], categories: [], tx: [], templates: [], planned: [], budgets: [], debts: [], groups: [] };
   const warn = [];
+  N.attData = {}; get('Attachments').sort((x, y) => (+x.Seq || 0) - (+y.Seq || 0)).forEach(r => { const id = String(r.ID); const o = N.attData[id] || (N.attData[id] = { id, name: String(r.Name), type: String(r.Type), data: '' }); o.data += String(r.Data); });
   const info = Object.fromEntries(get('Info').map(r => [String(r.Key), r.Value]));
   get('Currencies').forEach(r => { const short = String(col(r, 'Code')).trim(); if (!short) return; N.currencies.push({ id: String(col(r, 'ID') || uid()), short, name: String(col(r, 'Name')), dec: Math.max(0, Math.min(4, numOf(col(r, 'Decimals'), 2))), rate: numOf(col(r, 'Rate to default currency'), 1) || 1 }); });
   const defCode = String(info['Default currency'] || ''); N.settings.defCur = (N.currencies.find(c => c.short === defCode) || N.currencies.find(c => c.rate === 1) || N.currencies[0])?.id || null;
@@ -100,6 +104,7 @@ function restoreFromWorkbook(wb) {
       else { const cid = String(col(r, 'Category ID')); const c = N.categories.find(x => x.id === cid && x.type === type) || (col(r, 'Category') ? catByPath(col(r, 'Category'), type) : catByPath('Other', type)); rec.categoryId = c.id; }
     }
     if (col(r, 'Group ID') !== '') { rec.groupId = String(col(r, 'Group ID')); rec.gi = numOf(col(r, 'Part no.'), 0); }
+    { const ats = String(col(r, 'Attachments') || '').split(',').map(x => x.trim()).filter(Boolean); if (ats.length) rec.att = ats; }
     if (col(r, 'Prepayment ID') !== '') { if (type === 'prepayment') rec.topupOf = String(col(r, 'Prepayment ID')); else rec.prepayId = String(col(r, 'Prepayment ID')); }
     N.tx.push(rec);
   });
@@ -120,6 +125,7 @@ function restoreFromWorkbook(wb) {
   return { N, skipped, summary: `${N.accounts.length} accounts, ${N.tx.length} transactions, ${N.debts.length} debts, ${N.categories.length} categories` };
 }
 function applyRestoredState(N) {
+  const ad = N.attData || {}; delete N.attData; ATT.clear(); Object.values(ad).forEach(a => attSave(a));
   S = N; if (!S.groups) S.groups = []; S.debts.forEach(d => syncDebtTx(d)); S.settings.lastBackup = Date.now();
   if (!S.categories.length) S.categories = defaultState().categories;
   save(); applyTheme(); U.stack = []; U.tab = 'home'; render();

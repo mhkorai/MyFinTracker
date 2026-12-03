@@ -46,13 +46,47 @@ function idb() {
 }
 async function idbGet(k) { const db = await idb(); return new Promise((res, rej) => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); }
 async function idbSet(k, v) { const db = await idb(); return new Promise((res, rej) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); }); }
+const ATT = new Map();
+async function loadAtt() {
+  try { const db = await idb(); const rows = await new Promise((res, rej) => { const q = db.transaction('kv').objectStore('kv').getAll(IDBKeyRange.bound('att:', 'att:\uffff')); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); rows.forEach(a => a && a.id && ATT.set(a.id, a)); } catch (e) { }
+}
+const attSave = a => { ATT.set(a.id, a); return idbSet('att:' + a.id, a).catch(() => toast('Could not store the attachment')); };
+async function attGc() {
+  const used = new Set(); [...S.tx, ...S.planned, ...S.templates].forEach(t => (t.att || []).forEach(i => used.add(i)));
+  for (const id of [...ATT.keys()]) if (!used.has(id)) { ATT.delete(id); try { const db = await idb(); db.transaction('kv', 'readwrite').objectStore('kv').delete('att:' + id); } catch (e) { } }
+}
+function readAtt(file) {
+  return new Promise((res, rej) => {
+    if ((file.type || '').startsWith('image/')) {
+      const url = URL.createObjectURL(file), img = new Image();
+      img.onload = () => { const k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); res({ id: uid(), name: (file.name || 'photo').replace(/\.\w+$/, '') + '.jpg', type: 'image/jpeg', data: c.toDataURL('image/jpeg', .78) }); };
+      img.onerror = () => rej(new Error('read')); img.src = url;
+    } else {
+      if (file.size > 3e6) return rej(new Error('big'));
+      const fr = new FileReader(); fr.onload = () => res({ id: uid(), name: file.name || 'file', type: file.type || 'application/octet-stream', data: fr.result }); fr.onerror = () => rej(new Error('read')); fr.readAsDataURL(file);
+    }
+  });
+}
+async function shareAtt(id) {
+  const a = ATT.get(id); if (!a) return;
+  const blob = await (await fetch(a.data)).blob(); const f = new File([blob], a.name, { type: a.type });
+  try { if (navigator.canShare && navigator.canShare({ files: [f] })) return await navigator.share({ files: [f] }); } catch (e) { if (e && e.name === 'AbortError') return; }
+  const u = URL.createObjectURL(blob), l = document.createElement('a'); l.href = u; l.download = a.name; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000);
+}
+function viewAtt(id, back) {
+  const a = ATT.get(id); if (!a) return;
+  sheet(`<button class="x" data-a="close">✕</button><h2 style="word-break:break-all">${esc(a.name)}</h2>${a.type.startsWith('image/') ? `<img src="${a.data}" style="width:100%;border-radius:10px">` : `<div class="card" style="text-align:center">📄 ${esc(a.type)}</div>`}<div class="btns"><button class="btn" id="av_share">Share / Save</button></div>${back ? '<div class="btns"><button class="btn sec" id="av_back">Back</button></div>' : ''}`);
+  $('#av_share').onclick = () => shareAtt(id); if (back) $('#av_back').onclick = back;
+}
 async function load() {
-  let st = null;
+  let st = null; await loadAtt();
   try { st = await idbGet('state'); } catch (e) { }
   if (!st) { try { const j = localStorage.getItem('state'); if (j) st = JSON.parse(j); } catch (e) { } }
   S = st || defaultState();
   if (!S.settings.theme) S.settings.theme = 'auto';
   if (!S.groups) S.groups = [];
+  if (!S.planned) S.planned = []; if (!S.templates) S.templates = [];
+  attGc();
 }
 function save() {
   clearTimeout(saveTimer);
@@ -329,7 +363,7 @@ function txRowHtml(t, opts = {}) {
     const hsub = t._parts ? sub.replace(/^[^·]*· ?/, '') : [t.name, t.desc].filter(Boolean).map(esc).join(' · ');
     const hcat = cat(t.categoryId); const htitle = t.debtId && !t.noBal ? title : (hcat ? catPath(hcat.id) : (t.name || '—'));
     const hs = t.debtId && !t.noBal ? sub : (hcat ? hsub : (t.name ? esc(t.desc || '') : hsub));
-    return `<div class="row tap hrow" data-a="edittx" data-v="${t.id}">${a && !t.noBal ? hico(a) : `<div class="hico"><div class="dot" style="background:${dot}">${ic}</div></div>`}<div class="grow"><div class="t">${esc(htitle)}</div>${hs ? `<div class="s">${hs}</div>` : ''}</div><div class="amt ${cls}">${amt}</div></div>`;
+    return `<div class="row tap hrow" data-a="edittx" data-v="${t.id}">${a && !t.noBal ? hico(a) : `<div class="hico"><div class="dot" style="background:${dot}">${ic}</div></div>`}<div class="grow"><div class="t">${esc(htitle)}${t.att && t.att.length ? ' 📎' : ''}</div>${hs ? `<div class="s">${hs}</div>` : ''}</div><div class="amt ${cls}">${amt}</div></div>`;
   }
   return `<div class="row tap" data-a="edittx" data-v="${t.id}">${a ? iconDot(a.icon) : `<div class="dot" style="background:${dot}">${ic}</div>`}<div class="grow"><div class="t">${esc(title)}</div><div class="s">${sub}${opts.time ? ' · ' + hm(t.date) : ''}</div></div><div class="amt ${cls}">${amt}</div></div>`;
 }
@@ -815,7 +849,7 @@ function openTx(init = {}, mode = 'tx') {
         if (ps.some(x => !(x.sum > 0))) return toast('Enter an amount for every account');
         if (new Set(ps.map(x => acc(x.accountId)?.currencyId)).size > 1) return toast('All accounts of one prepayment must be in the same currency');
         const mainId = uid();
-        const recs = ps.map((x, i) => i === 0 ? { id: mainId, type: 'prepayment', accountId: x.accountId, categoryId: '', sum: x.sum, name: t.name, desc: t.desc, date: t.date } : { id: uid(), type: 'prepayment', topupOf: mainId, accountId: x.accountId, categoryId: '', sum: x.sum, name: t.name + ' (top-up)', desc: t.desc || '', date: t.date });
+        const recs = ps.map((x, i) => i === 0 ? { id: mainId, att: t.att && t.att.length ? [...t.att] : undefined, type: 'prepayment', accountId: x.accountId, categoryId: '', sum: x.sum, name: t.name, desc: t.desc, date: t.date } : { id: uid(), type: 'prepayment', topupOf: mainId, accountId: x.accountId, categoryId: '', sum: x.sum, name: t.name + ' (top-up)', desc: t.desc || '', date: t.date });
         S.tx.push(...recs); save(); closeSheet(); render(); return;
       }
       if (!t.categoryId) return toast('Choose a category');
@@ -827,7 +861,7 @@ function openTx(init = {}, mode = 'tx') {
       for (const [i, x] of parts.entries()) {
         let accountId = x.accountId, prepayId;
         if (String(accountId).startsWith('pp:')) { const pp = prepay(accountId.slice(3)); if (!pp) return toast('Prepayment not found'); need[pp.id] = (need[pp.id] || 0) + x.sum; prepayId = pp.id; accountId = pp.accountId; }
-        recs.push({ id: uid(), groupId: gid, gi: i, type: 'expense', accountId, categoryId: t.categoryId, sum: x.sum, name: t.name, desc: t.desc, toAccountId: '', toSum: null, prepayId, date: t.date });
+        recs.push({ id: uid(), att: i === 0 && t.att && t.att.length ? [...t.att] : undefined, groupId: gid, gi: i, type: 'expense', accountId, categoryId: t.categoryId, sum: x.sum, name: t.name, desc: t.desc, toAccountId: '', toSum: null, prepayId, date: t.date });
       }
       for (const id in need) { const pp = prepay(id); const left = prepayLeft(pp, exSet); if (need[id] > left + 0.0001) return toast('Exceeds the prepayment balance (' + fmt(left, acc(pp.accountId).currencyId) + ' left)'); }
       S.tx = S.tx.filter(x => !exSet.has(x.id)); S.tx.push(...recs);
@@ -855,6 +889,7 @@ function openTx(init = {}, mode = 'tx') {
         ${cross ? `<label class="f"><span>Amount received (${esc(cur(b.currencyId)?.short)})</span><input id="t_tosum" type="text" inputmode="decimal" value="${t.toSum ?? ''}" placeholder="auto"></label>` : ''}`
           : t.type === 'prepayment' ? '' : `<label class="f"><span>Category</span><select id="t_cat">${catOptions(t.type).map(([v, l]) => `<option value="${v}" ${v === t.categoryId ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`}
       <label class="f"><span>Note (optional)</span><input id="t_desc" type="text" value="${esc(t.desc)}"></label>
+      <div class="f"><span>📎 Attachments</span><div class="attrow">${(t.att || []).map(id => { const a = ATT.get(id); return a ? `<div class="attitem" data-attopen="${id}">${a.type.startsWith('image/') ? `<img src="${a.data}" alt="">` : `<div class="attfile">📄<small>${esc(a.name)}</small></div>`}<button type="button" class="attx" data-attdel="${id}" aria-label="Remove">✕</button></div>` : ''; }).join('')}</div><label class="btn sm sec attadd">＋ Add photo / file<input type="file" id="t_file" accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx,.txt,.csv" multiple hidden></label></div>
       <label class="f"><span>Date & time</span><input id="t_date" type="datetime-local" value="${dtLocal(t.date)}"></label>
       ${mode === 'planned' ? `<label class="f"><span>Repeat</span><select id="t_rep">${REPEATS.map(([v, l]) => `<option value="${v}" ${t.repeat === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
 
@@ -873,6 +908,9 @@ function openTx(init = {}, mode = 'tx') {
       const ap = $('[data-addpart]'); if (ap) ap.onclick = () => { sync(); t.parts.push({ accountId: S.accounts.find(x => x.active !== false)?.id, sum: null }); draw(); };
       $$('[data-delpart]').forEach(bt => bt.onclick = () => { sync(); t.parts.splice(+bt.dataset.delpart, 1); if (t.parts.length < 2) { const p0 = t.parts[0]; if (p0) { t.accountId = p0.accountId; t.sum = p0.sum; } t.split = false; t.parts = null; } draw(); });
       $$('[data-pf=sum]').forEach(el => el.oninput = () => { sync(); const tt = $('#splitTotal'); if (tt) tt.textContent = splitTotal(); });
+      if ($('#t_file')) $('#t_file').onchange = async e => { sync(); for (const f of [...e.target.files]) { try { const a = await readAtt(f); await attSave(a); (t.att = t.att || []).push(a.id); } catch (err) { toast(err.message === 'big' ? 'File too large (max 3 MB)' : 'Could not read the file'); } } draw(); };
+      $$('[data-attdel]').forEach(bt => bt.onclick = ev => { ev.stopPropagation(); sync(); t.att = (t.att || []).filter(x => x !== bt.dataset.attdel); draw(); });
+      $$('[data-attopen]').forEach(el => el.onclick = () => { sync(); viewAtt(el.dataset.attopen, () => draw()); });
       wireNameSuggest(t);
       if (!isEdit && !t.sum && !t.name) setTimeout(() => ($('#t_name') || $('#t_sum'))?.focus(), 80);
       if ($('#t_del')) $('#t_del').onclick = () => (mode === 'tx' && init.type === 'prepayment' && !init.topupOf && (prepayUsed(init.id) > 0 || prepayTops(init.id).length)) ? toast('Delete the expenses and top-ups of this prepayment first') : (mode === 'planned' ? confirmBox('Delete this planned operation?', () => { S.planned = S.planned.filter(x => x.id !== init.id); save(); render(); }) : impactBox('Delete this transaction?', () => { S.tx = S.tx.filter(x => !exSet.has(x.id)); }, { hint: 'Deleting it normally puts the amount back into the account (and removes it from income/expense totals of the account). Keep the balance as it is?', yes: 'Delete and update account balance', no: 'Delete only – leave balances unchanged' }));
@@ -895,7 +933,7 @@ function openTx(init = {}, mode = 'tx') {
           const left = prepayLeft(pp, exSet); if (t.sum > left + 0.0001) return toast('Exceeds the prepayment balance (' + fmt(left, acc(pp.accountId).currencyId) + ' left)');
           prepayId = pp.id; t.accountId = pp.accountId;
         }
-        const rec = { type: t.type, accountId: t.accountId, categoryId: t.type === 'transfer' ? '' : t.categoryId, sum: t.sum, name: t.name, desc: t.desc, toAccountId: t.type === 'transfer' ? t.toAccountId : '', toSum: t.type === 'transfer' ? t.toSum : null, prepayId, groupId: undefined, gi: undefined };
+        const rec = { att: t.att && t.att.length ? [...t.att] : undefined, type: t.type, accountId: t.accountId, categoryId: t.type === 'transfer' ? '' : t.categoryId, sum: t.sum, name: t.name, desc: t.desc, toAccountId: t.type === 'transfer' ? t.toAccountId : '', toSum: t.type === 'transfer' ? t.toSum : null, prepayId, groupId: undefined, gi: undefined };
         if (isEdit && init.groupId) S.tx = S.tx.filter(x => x.groupId !== init.groupId || x.id === init.id);
         if (tplSave) S.templates.push({ id: uid(), tplName: t.name || (t.type === 'transfer' ? 'Transfer' : catPath(t.categoryId)), ...rec });
         const future = t.date > Date.now() + 60000;

@@ -256,3 +256,11 @@ button.fchip{padding:9px 16px}
 
 .ttsel .ttlab{gap:8px;padding:4px 0}
 .ttsel .ttchev{color:var(--brand);flex:none}
+
+.attrow{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 8px}
+.attitem{position:relative;width:72px;height:72px;border-radius:10px;overflow:hidden;background:var(--card);border:1px solid var(--line);cursor:pointer}
+.attitem img{width:100%;height:100%;object-fit:cover;display:block}
+.attfile{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:1.4em;padding:4px;text-align:center}
+.attfile small{font-size:.42em;word-break:break-all;overflow:hidden;max-height:2.6em}
+.attx{position:absolute;top:2px;right:2px;width:22px;height:22px;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;font-size:12px;line-height:22px;padding:0}
+.attadd{display:inline-block;cursor:pointer}
