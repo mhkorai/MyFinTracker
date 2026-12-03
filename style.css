@@ -264,3 +264,5 @@ button.fchip{padding:9px 16px}
 .attfile small{font-size:.42em;word-break:break-all;overflow:hidden;max-height:2.6em}
 .attx{position:absolute;top:2px;right:2px;width:22px;height:22px;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;font-size:12px;line-height:22px;padding:0}
 .attadd{display:inline-block;cursor:pointer}
+
+button.fchip.pk{max-width:170px;min-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}

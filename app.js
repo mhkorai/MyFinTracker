@@ -276,6 +276,36 @@ function enhanceAccSelects() {
     };
   });
 }
+function filterPicker(kind) {
+  const f = U.hf, open = new Set(), ov = document.createElement('div'); ov.className = 'pickov';
+  let tree;
+  if (kind === 'acc') {
+    const mk = a => ({ v: a.id, label: `${a.name} (${cur(a.currencyId)?.short || ''})`, icon: iconDot(a.icon, 32) });
+    tree = ACC_TYPES.map(([tk, tl]) => {
+      const list = S.accounts.filter(a => accType(a) === tk && (a.active !== false || a.id === f.acc)); if (!list.length) return null;
+      const kids = []; (S.groups || []).forEach(g => { const m = list.filter(a => a.groupId === g.id); if (m.length) kids.push({ k: 'g' + g.id, label: g.name, icon: iconDot(g.icon || '📁', 32), kids: m.map(mk) }); });
+      list.filter(a => !(S.groups || []).some(g => g.id === a.groupId)).forEach(a => kids.push(mk(a)));
+      return { k: 't' + tk, label: tl, icon: '<div class="dot" style="background:var(--brand-l);width:32px;height:32px">▤</div>', kids };
+    }).filter(Boolean);
+  } else {
+    const t = f.type; const ids = (t === 'expense' ? catSorted('expense') : t === 'income' ? catSorted('income') : [...catSorted('expense'), ...catSorted('income')]).map(c => c.id);
+    const node = id => { const c = cat(id), sub = ids.filter(x => cat(x)?.parentId === id), sw = `<i class="sw" style="background:${color(catRoot(id).id)}"></i>`;
+      return sub.length ? { k: 'c' + id, label: c.name, icon: sw, kids: [{ v: id, label: 'All of ' + c.name, icon: sw }, ...sub.map(node)] } : { v: id, label: c.name, icon: sw }; };
+    tree = ids.filter(x => !cat(x)?.parentId || !ids.includes(cat(x).parentId)).map(node);
+  }
+  const cur0 = kind === 'acc' ? f.acc : f.cat;
+  const rowsOf = (nodes, d) => nodes.map(n => n.kids
+    ? `<div class="row tap" data-tg="${n.k}" style="padding-left:${d * 22}px"><span class="catarrow">${open.has(n.k) ? '▾' : '▸'}</span>${n.icon}<div class="grow t">${esc(n.label)}</div><span class="mut" style="font-size:.8em">${n.kids.length}</span></div>${open.has(n.k) ? rowsOf(n.kids, d + 1) : ''}`
+    : `<div class="row tap ${n.v === cur0 ? 'sel' : ''}" data-pk="${n.v}" style="padding-left:${d * 22 + 6}px">${n.icon}<div class="grow t">${esc(n.label)}</div></div>`).join('');
+  const draw = () => { const st = ov.firstChild ? ov.firstChild.scrollTop : 0; ov.innerHTML = `<div class="pickbox"><div class="row tap ${!cur0 ? 'sel' : ''}" data-pk=""><div class="grow t"><b>${kind === 'acc' ? 'All accounts' : 'All categories'}</b></div></div>${rowsOf(tree, 0)}</div>`; ov.firstChild.scrollTop = st; };
+  draw();
+  ov.onclick = ev => {
+    const tg = ev.target.closest('[data-tg]'); if (tg) { const k = tg.dataset.tg; open.has(k) ? open.delete(k) : open.add(k); draw(); return; }
+    const r = ev.target.closest('[data-pk]'); if (r) { if (kind === 'acc') f.acc = r.dataset.pk; else f.cat = r.dataset.pk; render(); }
+    ov.remove();
+  };
+  document.body.appendChild(ov);
+}
 function closeSheet() { $('#sheet-root').innerHTML = ''; }
 function confirmBox(msg, onYes, yesLabel = 'Delete') {
   sheet(`<h2>${esc(msg)}</h2><div class="btns"><button class="btn sec" data-a="close">Cancel</button><button class="btn danger" id="cyes" style="background:var(--exp);color:#fff">${esc(yesLabel)}</button></div>`);
@@ -452,8 +482,8 @@ function viewHistory() {
   const TT = [['all', 'All types'], ['expense', 'Expenses'], ['income', 'Income'], ['transfer', 'Transfers'], ['prepayment', 'Prepayments']];
   let h = header('', { titleHtml: `<label class="ttsel"><span class="ttlab">${esc((TT.find(x => x[0] === ft0) || TT[0])[1])}<svg class="ttchev" viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="currentColor" opacity=".14"/><path d="M6.5 9.5l5.5 5.5 5.5-5.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><select data-a="htype" aria-label="Type">${TT.map(([v, l]) => `<option value="${v}" ${ft0 === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` }) + '<div class="wrap">';
   h += `<div class="fchips">
-  <label class="fchip ${f.acc ? 'on' : ''}"><select data-a="hacc"><option value="">Accounts</option>${S.accounts.map(a => `<option value="${a.id}" ${f.acc === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
-  ${showCat ? `<label class="fchip ${f.cat ? 'on' : ''}"><select data-a="hcat"><option value="">Categories</option>${catList.map(c => `<option value="${c.id}" ${f.cat === c.id ? 'selected' : ''}>${ft0 === 'all' && c.type === 'income' ? '↓ ' : ''}${esc(catPath(c.id))}</option>`).join('')}</select></label>` : ''}
+  <button class="fchip pk ${f.acc ? 'on' : ''}" data-a="pickacc">${esc(f.acc ? (acc(f.acc)?.name || 'Accounts') : 'Accounts')} ▾</button>
+  ${showCat ? `<button class="fchip pk ${f.cat ? 'on' : ''}" data-a="pickcat">${esc(f.cat && cat(f.cat) ? cat(f.cat).name : 'Categories')} ▾</button>` : ''}
   <label class="fchip ${psel !== 'all' ? 'on' : ''}"><select data-a="hper">${PER.map(([v, l]) => `<option value="${v}" ${psel === v ? 'selected' : ''}>${v === 'all' ? 'Period' : l}</option>`).join('')}</select></label>
   <button class="fchip ${f.q ? 'on' : ''}" data-a="hsearch">Search ${U.hsearch || f.q ? '▴' : '▾'}</button>
   ${active ? '<button class="fchip rst" data-a="hreset">↺ Reset</button>' : ''}</div>
@@ -1205,7 +1235,7 @@ function setPin() {
 
 // ───────────────────────── events ─────────────────────────
 const actions = {
-  hsearch: () => { U.hsearch = !U.hsearch; render(); if (U.hsearch) setTimeout(() => $('[data-a=hq]')?.focus(), 50); }, hreset: () => { const lk = U.hf.locked; U.hf = { type: U.hf.type, acc: '', cat: '', q: '', locked: lk }; U.ph = { kind: 'all', ref: Date.now(), from: null, to: null, sel: 'all' }; U.hsearch = false; render(); },
+  pickacc: () => filterPicker('acc'), pickcat: () => filterPicker('cat'), hsearch: () => { U.hsearch = !U.hsearch; render(); if (U.hsearch) setTimeout(() => $('[data-a=hq]')?.focus(), 50); }, hreset: () => { const lk = U.hf.locked; U.hf = { type: U.hf.type, acc: '', cat: '', q: '', locked: lk }; U.ph = { kind: 'all', ref: Date.now(), from: null, to: null, sel: 'all' }; U.hsearch = false; render(); },
   tab: v => tab(v), go: (v, el) => go(v, el.dataset.arg), back: () => back(), close: () => closeSheet(),
   addtx: () => { const top = U.stack[U.stack.length - 1]?.name; if (top === 'prepayments') return openTx({ type: 'prepayment' }); if (top === 'debts') return editDebt(); if (!U.stack.length && U.tab === 'hist' && ['income', 'expense', 'transfer'].includes(U.hf.type)) return openTx({ type: U.hf.type }); openTx(); }, addprepay: () => openTx({ type: 'prepayment' }), addplanned: () => openTx({}, 'planned'),
   edittx: v => { const t = S.tx.find(x => x.id === v); if (!t) return; if (t.debtId && t.debtId !== 'legacy' && t.debtId !== 'adjust') { const d = S.debts.find(x => x.id === t.debtId); if (d) { go('debt', d.id); } return; } if (t.groupId) { const rows = S.tx.filter(x => x.groupId === t.groupId).sort((a, b) => (a.gi || 0) - (b.gi || 0)); openTx({ ...rows[0], repeat: 'none', split: true, parts: rows.map(r => ({ accountId: r.prepayId ? 'pp:' + r.prepayId : r.accountId, sum: r.sum })) }); return; } openTx({ ...t, repeat: 'none' }); },
